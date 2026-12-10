@@ -232,6 +232,54 @@ class TestDispatcher(unittest.IsolatedAsyncioTestCase):
         # we'll just verify the logic exists.
         self.assertFalse(dispatcher._strict_timing)
 
+    _DGRAM_MESSAGE_AND_UNKNOWN_IN_BUNDLE = (
+        b"#bundle\x00"
+        b"\x00\x00\x00\x00\x00\x00\x00\x01"
+        # First element: a valid message.
+        b"\x00\x00\x00\x10"
+        b"/SYNC\x00\x00\x00"
+        b",f\x00\x00"
+        b"?\x00\x00\x00"
+        # Second element: neither a message nor a bundle.
+        b"\x00\x00\x00\x0c"
+        b"iamnotaslash"
+    )
+
+    def test_lenient_parsing_dispatches_valid_messages_of_invalid_bundle(self):
+        received = []
+        self.dispatcher.map("/SYNC", lambda address, *args: received.append(args))
+        self.assertEqual(
+            [],
+            self.dispatcher.call_handlers_for_packet(
+                self._DGRAM_MESSAGE_AND_UNKNOWN_IN_BUNDLE, ("127.0.0.1", 1234)
+            ),
+        )
+        self.assertEqual(1, len(received))
+
+    def test_strict_parsing_rejects_partially_invalid_bundle(self):
+        dispatcher = Dispatcher(strict_parsing=True)
+        received = []
+        dispatcher.map("/SYNC", lambda address, *args: received.append(args))
+        self.assertEqual(
+            [],
+            dispatcher.call_handlers_for_packet(
+                self._DGRAM_MESSAGE_AND_UNKNOWN_IN_BUNDLE, ("127.0.0.1", 1234)
+            ),
+        )
+        self.assertEqual([], received)
+
+    async def test_async_strict_parsing_rejects_partially_invalid_bundle(self):
+        dispatcher = Dispatcher(strict_parsing=True)
+        received = []
+        dispatcher.map("/SYNC", lambda address, *args: received.append(args))
+        self.assertEqual(
+            [],
+            await dispatcher.async_call_handlers_for_packet(
+                self._DGRAM_MESSAGE_AND_UNKNOWN_IN_BUNDLE, ("127.0.0.1", 1234)
+            ),
+        )
+        self.assertEqual([], received)
+
     async def test_async_call_handlers_for_packet(self):
         dispatcher = Dispatcher()
 

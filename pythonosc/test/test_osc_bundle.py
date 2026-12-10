@@ -70,6 +70,35 @@ _DGRAM_UNKNOWN_TYPE = (
     b"#bundle\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x0ciamnotaslash"
 )
 
+_DGRAM_MESSAGE_THEN_UNKNOWN = (
+    b"#bundle\x00"
+    b"\x00\x00\x00\x00\x00\x00\x00\x01"
+    # First element: a valid message.
+    b"\x00\x00\x00\x10"
+    b"/SYNC\x00\x00\x00"
+    b",f\x00\x00"
+    b"?\x00\x00\x00"
+    # Second element: neither a message nor a bundle.
+    b"\x00\x00\x00\x0c"
+    b"iamnotaslash"
+)
+
+_DGRAM_NESTED_UNKNOWN_TYPE = (
+    b"#bundle\x00"
+    b"\x00\x00\x00\x00\x00\x00\x00\x01"
+    # First element: a valid message.
+    b"\x00\x00\x00\x10"
+    b"/SYNC\x00\x00\x00"
+    b",f\x00\x00"
+    b"?\x00\x00\x00"
+    # Second element: a nested bundle holding an unknown element.
+    b"\x00\x00\x00\x20"  # 32 bytes.
+    b"#bundle\x00"
+    b"\x00\x00\x00\x00\x00\x00\x00\x01"
+    b"\x00\x00\x00\x0c"
+    b"iamnotaslash"
+)
+
 
 class TestOscBundle(unittest.TestCase):
     def test_switch_goes_off(self):
@@ -139,6 +168,25 @@ class TestOscBundle(unittest.TestCase):
 
     def test_unknown_type(self):
         osc_bundle.OscBundle(_DGRAM_UNKNOWN_TYPE)
+
+    def test_unknown_type_strict_raises_with_index_path(self):
+        with self.assertRaises(osc_bundle.ParseError) as cm:
+            osc_bundle.OscBundle(_DGRAM_UNKNOWN_TYPE, strict=True)
+        self.assertIn("[0]", str(cm.exception))
+
+    def test_strict_rejects_bundle_with_unknown_element(self):
+        with self.assertRaises(osc_bundle.ParseError) as cm:
+            osc_bundle.OscBundle(_DGRAM_MESSAGE_THEN_UNKNOWN, strict=True)
+        self.assertIn("[1]", str(cm.exception))
+        # Lenient mode keeps the valid message.
+        bundle = osc_bundle.OscBundle(_DGRAM_MESSAGE_THEN_UNKNOWN)
+        self.assertEqual(1, bundle.num_contents)
+        self.assertEqual(osc_message.OscMessage, type(bundle.content(0)))
+
+    def test_strict_reports_full_index_path_of_nested_unknown_element(self):
+        with self.assertRaises(osc_bundle.ParseError) as cm:
+            osc_bundle.OscBundle(_DGRAM_NESTED_UNKNOWN_TYPE, strict=True)
+        self.assertIn("[1][0]", str(cm.exception))
 
 
 if __name__ == "__main__":

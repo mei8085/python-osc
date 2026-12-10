@@ -51,11 +51,18 @@ class OscPacket(object):
     Any application that receives OSC Packets is an OSC Server.
     """
 
-    def __init__(self, dgram: bytes) -> None:
+    def __init__(self, dgram: bytes, strict: bool = False) -> None:
         """Initialize an OdpPacket with the given UDP datagram.
 
         Args:
           - dgram: the raw UDP datagram holding the OSC packet.
+          - strict: if True, a top-level bundle is only accepted when every
+            element of it (including elements of nested bundles) is a valid
+            OSC message or bundle. Otherwise the whole packet is rejected with
+            a ParseError reporting the index path of the offending element,
+            and no message of the bundle is delivered. If False (default),
+            unknown bundle elements are skipped with a warning and the
+            remaining messages are kept.
 
         Raises:
           - ParseError if the datagram could not be parsed.
@@ -64,7 +71,9 @@ class OscPacket(object):
         try:
             if osc_bundle.OscBundle.dgram_is_bundle(dgram):
                 self._messages = sorted(
-                    _timed_msg_of_bundle(osc_bundle.OscBundle(dgram), now),
+                    _timed_msg_of_bundle(
+                        osc_bundle.OscBundle(dgram, strict=strict), now
+                    ),
                     key=lambda x: x.time,
                 )
             elif osc_message.OscMessage.dgram_is_message(dgram):

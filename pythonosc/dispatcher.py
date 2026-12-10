@@ -128,7 +128,9 @@ class Dispatcher(object):
     Maps OSC addresses to handler functions and invokes the correct handler when a message comes in.
     """
 
-    def __init__(self, strict_timing: bool = True) -> None:
+    def __init__(
+        self, strict_timing: bool = True, strict_parsing: bool = False
+    ) -> None:
         """Initialize the dispatcher.
 
         Args:
@@ -138,10 +140,18 @@ class Dispatcher(object):
                 If False, messages are dispatched immediately regardless of their timetag.
                 Disabling this can prevent memory/thread accumulation issues when receiving
                 many future-dated messages.
+            strict_parsing: Whether to treat a top-level bundle as a single atomic
+                operation. If True, a bundle that contains any element which is
+                neither a valid OSC message nor a valid (nested) bundle is rejected
+                as a whole and no handler is invoked for any of its messages; the
+                resulting parse error reports the index path of the offending
+                element. If False (default), unknown bundle elements are skipped
+                and the remaining messages are dispatched normally.
         """
         self._map: DefaultDict[str, List[Handler]] = collections.defaultdict(list)
         self._default_handler: Optional[Handler] = None
         self._strict_timing = strict_timing
+        self._strict_parsing = strict_parsing
 
     def map(
         self,
@@ -319,7 +329,7 @@ class Dispatcher(object):
         results = list()
         # Get OSC messages from all bundles or standalone message.
         try:
-            packet = osc_packet.OscPacket(data)
+            packet = osc_packet.OscPacket(data, strict=self._strict_parsing)
             for timed_msg in packet.messages:
                 now = time.time()
                 handlers = self.handlers_for_address(timed_msg.message.address)
@@ -356,7 +366,7 @@ class Dispatcher(object):
         # Get OSC messages from all bundles or standalone message.
         results = []
         try:
-            packet = osc_packet.OscPacket(data)
+            packet = osc_packet.OscPacket(data, strict=self._strict_parsing)
             for timed_msg in packet.messages:
                 now = time.time()
                 handlers = self.handlers_for_address(timed_msg.message.address)

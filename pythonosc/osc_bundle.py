@@ -3,7 +3,7 @@ import logging
 from pythonosc import osc_message
 from pythonosc.parsing import osc_types
 
-from typing import Any, Iterator, List, Union
+from typing import Any, Iterator, List, Tuple, Union
 
 _BUNDLE_PREFIX = b"#bundle\x00"
 
@@ -12,17 +12,30 @@ class ParseError(Exception):
     """Base exception raised when a datagram parsing error occurs."""
 
 
+def _format_index_path(path: Tuple[int, ...]) -> str:
+    """Formats an element index path like (2, 0) as '[2][0]'."""
+    return "".join(f"[{i}]" for i in path)
+
+
 class OscBundle(object):
     """Bundles elements that should be triggered at the same time.
 
     An element can be another OscBundle or an OscMessage.
     """
 
-    def __init__(self, dgram: bytes) -> None:
+    def __init__(
+        self,
+        dgram: bytes,
+        strict: bool = False,
+        _path: Tuple[int, ...] = (),
+    ) -> None:
         """Initializes the OscBundle with the given datagram.
 
         Args:
           dgram: a UDP datagram representing an OscBundle.
+          strict: if True, any element that is neither an OscMessage nor an
+            OscBundle raises a ParseError (reporting the element's index path)
+            instead of being skipped with a warning.
 
         Raises:
           ParseError: if the datagram could not be parsed into an OscBundle.
@@ -35,10 +48,10 @@ class OscBundle(object):
         except osc_types.ParseError as pe:
             raise ParseError(f"Could not get the date from the datagram: {pe}")
         # Get the contents as a list of OscBundle and OscMessage.
-        self._contents = self._parse_contents(index)
+        self._contents = self._parse_contents(index, strict, _path)
 
     def _parse_contents(
-        self, index: int
+        self, index: int, strict: bool = False, path: Tuple[int, ...] = ()
     ) -> List[Union["OscBundle", osc_message.OscMessage]]:
         contents = []  # type: List[Union[OscBundle, osc_message.OscMessage]]
 
@@ -47,6 +60,7 @@ class OscBundle(object):
             # The size is an int32 representing the number of 8-bit bytes in the
             # contents, and will always be a multiple of 4. The contents are either
             # an OSC Message or an OSC Bundle.
+            element_index = 0
             while self._dgram[index:]:
                 # Get the sub content size.
                 content_size, index = osc_types.get_int(self._dgram, index)
@@ -61,14 +75,24 @@ class OscBundle(object):
                 # Increment our position index up to the next possible content.
                 index += content_size
                 # Parse the content into an OSC message or bundle.
+                element_path = path + (element_index,)
                 if OscBundle.dgram_is_bundle(content_dgram):
-                    contents.append(OscBundle(content_dgram))
+                    contents.append(
+                        OscBundle(content_dgram, strict=strict, _path=element_path)
+                    )
                 elif osc_message.OscMessage.dgram_is_message(content_dgram):
                     contents.append(osc_message.OscMessage(content_dgram))
+                elif strict:
+                    raise ParseError(
+                        "Could not identify content type of bundle element "
+                        f"at index path {_format_index_path(element_path)}: "
+                        f"{content_dgram!r}"
+                    )
                 else:
                     logging.warning(
                         f"Could not identify content type of dgram {content_dgram!r}"
                     )
+                element_index += 1
         except (osc_types.ParseError, osc_message.ParseError, IndexError) as e:
             raise ParseError(f"Could not parse a content datagram: {e}")
 
