@@ -2,6 +2,7 @@
 
 import asyncio
 import socket
+from collections.abc import Callable
 from contextlib import suppress
 from typing import Any, AsyncGenerator, Awaitable, Generator, Iterable, List, Union
 
@@ -11,6 +12,7 @@ from pythonosc.osc_message import OscMessage
 from pythonosc.osc_message_builder import ArgValue, build_msg
 from pythonosc.osc_tcp_server import MODE_1_1, get_framing
 from pythonosc.parsing.framing import FramingParser
+from pythonosc.parsing.slip import ProtocolError
 
 
 class TCPClient:
@@ -23,6 +25,10 @@ class TCPClient:
         family: socket.AddressFamily = socket.AF_INET,
         mode: str = MODE_1_1,
         timeout: float | None = 30.0,
+        *,
+        recover_errors: bool = False,
+        max_packet_size: int | None = None,
+        on_error: Callable[[ProtocolError], None] | None = None,
     ) -> None:
         """Initialize client
 
@@ -31,6 +37,12 @@ class TCPClient:
             port: Port of server
             family: address family parameter (passed to socket.getaddrinfo)
             timeout: Default timeout in seconds for socket operations
+            recover_errors: Enable per-packet SLIP recovery for received
+                streams: corrupted packets are reported via ``on_error`` and
+                skipped while later messages are still delivered.
+            max_packet_size: Maximum staged bytes for one incomplete SLIP
+                packet; an over-limit packet is discarded and reported.
+            on_error: Callback invoked once per rejected received packet.
         """
 
         self.address = address
@@ -38,7 +50,12 @@ class TCPClient:
         self.family = family
         self._timeout = timeout
         self._framing = get_framing(mode)
-        self._parser = FramingParser(self._framing)
+        self._parser = FramingParser(
+            self._framing,
+            recover_errors=recover_errors,
+            max_packet_size=max_packet_size,
+            on_error=on_error,
+        )
         self.socket = socket.socket(self.family, socket.SOCK_STREAM)
         self.socket.settimeout(timeout)
         self.socket.connect((address, port))
@@ -128,6 +145,10 @@ class AsyncTCPClient:
         family: socket.AddressFamily = socket.AF_INET,
         mode: str = MODE_1_1,
         timeout: float | None = 30.0,
+        *,
+        recover_errors: bool = False,
+        max_packet_size: int | None = None,
+        on_error: Callable[[ProtocolError], None] | None = None,
     ) -> None:
         """Initialize client
 
@@ -136,13 +157,23 @@ class AsyncTCPClient:
             port: Port of server
             family: address family parameter (passed to socket.getaddrinfo)
             timeout: Default timeout in seconds for socket operations
+            recover_errors: Enable per-packet SLIP recovery for received
+                streams.
+            max_packet_size: Maximum staged bytes for one incomplete SLIP
+                packet; an over-limit packet is discarded and reported.
+            on_error: Callback invoked once per rejected received packet.
         """
         self.address: str = address
         self.port: int = port
         self.family: socket.AddressFamily = family
         self._timeout = timeout
         self._framing = get_framing(mode)
-        self._parser = FramingParser(self._framing)
+        self._parser = FramingParser(
+            self._framing,
+            recover_errors=recover_errors,
+            max_packet_size=max_packet_size,
+            on_error=on_error,
+        )
 
     async def __aenter__(self):
         await self.__open__()

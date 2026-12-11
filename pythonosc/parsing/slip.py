@@ -47,6 +47,25 @@ class ProtocolError(ValueError):
     """
 
 
+class PacketTooLargeError(ProtocolError):
+    """A staged SLIP packet exceeded the caller-configured size limit.
+
+    In per-packet recovery mode an incomplete (not yet terminated by an
+    :data:`END` byte) packet whose staged bytes grow beyond the configured
+    maximum is discarded and reported with this exception so that decoding
+    can resynchronize at the next :data:`END` delimiter.
+
+    The rejected staged bytes are available as :attr:`packet` (and as the
+    first element of :attr:`args`), and the configured limit as
+    :attr:`max_size`.
+    """
+
+    def __init__(self, packet: bytes, max_size: int) -> None:
+        self.packet = bytes(packet)
+        self.max_size = max_size
+        super().__init__(self.packet)
+
+
 def encode(msg: bytes) -> bytes:
     """Encodes a message (a byte sequence) into a SLIP-encoded packet.
 

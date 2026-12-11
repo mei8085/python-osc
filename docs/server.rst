@@ -119,6 +119,66 @@ This mode comes without a main loop. You only have the OSC server running in the
     server.serve()
 
 
+TCP SLIP stream recovery
+--------------------------
+
+OSC 1.1 TCP streams use SLIP framing. By default a corrupted SLIP packet
+(an invalid escape sequence) makes the decoder raise
+:class:`pythonosc.parsing.slip.ProtocolError`; in the TCP handlers this ends
+the connection handling for that client, so later complete messages on the
+same connection are not processed.
+
+Pass ``recover_errors=True`` to any TCP server (or client) to enable
+per-packet recovery. Each bad packet is reported individually through the
+``on_error`` callback (or a warning log when no callback is given) and
+skipped; the following complete OSC messages on the same connection continue
+to be delivered in order, exactly once.
+
+``max_packet_size`` optionally bounds the staged bytes of a single
+incomplete packet. An unterminated packet that grows beyond the limit is
+discarded and reported as
+:class:`pythonosc.parsing.slip.PacketTooLargeError`; decoding resynchronizes
+at the next SLIP ``END`` delimiter and new complete messages are still
+received. Setting ``max_packet_size`` also enables recovery.
+
+.. code-block:: python
+
+    from pythonosc.dispatcher import Dispatcher
+    from pythonosc.osc_tcp_server import ThreadingOSCTCPServer
+    from pythonosc.parsing.slip import ProtocolError
+
+    def report_bad_packet(error: ProtocolError) -> None:
+        print("Dropped corrupted SLIP packet:", error.args[0])
+
+    dispatcher = Dispatcher()
+    dispatcher.map("/note", lambda address, value: print(address, value))
+
+    server = ThreadingOSCTCPServer(
+        ("127.0.0.1", 5005),
+        dispatcher,
+        mode="1.1",
+        recover_errors=True,
+        max_packet_size=65536,
+        on_error=report_bad_packet,
+    )
+    server.serve_forever()
+
+The same recovery mode is available directly on the stream decoder:
+
+.. code-block:: python
+
+    from pythonosc.parsing.framing import FramingParser, SLIPFraming
+
+    parser = FramingParser(
+        SLIPFraming(),
+        recover_errors=True,
+        max_packet_size=65536,
+        on_error=lambda error: print("bad packet:", error),
+    )
+    messages = parser.feed(chunk)   # complete OSC datagrams only
+    print(parser.errors)            # one ProtocolError per rejected packet
+
+
 Server Module Documentation
 ------------------------------
 

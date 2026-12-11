@@ -33,9 +33,11 @@ loop.run_forever()
 # mypy: disable-error-code="attr-defined"
 
 import asyncio
+import logging
 import os
 import socket
 import socketserver
+from collections.abc import Callable
 from typing import Tuple
 
 from pythonosc import osc_message_builder
@@ -46,6 +48,7 @@ from pythonosc.parsing.framing import (
     Framing,
     FramingParser,
 )
+from pythonosc.parsing.slip import ProtocolError
 
 MODE_1_0 = "1.0"
 MODE_1_1 = "1.1"
@@ -53,6 +56,13 @@ FRAMING_BY_MODE: dict[str, Framing] = {
     MODE_1_0: BINARY_LENGTH_FRAMING,
     MODE_1_1: SLIP_FRAMING,
 }
+
+logger = logging.getLogger(__name__)
+
+
+def _log_slip_error(error: ProtocolError) -> None:
+    """Default per-packet error report: log the rejected SLIP packet."""
+    logger.warning("Discarding corrupted SLIP packet and continuing: %s", error)
 
 
 def get_framing(mode: str) -> Framing:
@@ -77,7 +87,14 @@ class TCPHandler(socketserver.BaseRequestHandler):
     def handle(self) -> None:
         assert isinstance(self.server, OSCTCPServer)
 
-        parser = FramingParser(self.server.framing)
+        # Use getattr with defaults so the handler also works with the
+        # spec-based mock servers used in the unit tests.
+        parser = FramingParser(
+            self.server.framing,
+            recover_errors=getattr(self.server, "slip_recover_errors", False),
+            max_packet_size=getattr(self.server, "slip_max_packet_size", None),
+            on_error=getattr(self.server, "slip_on_error", None),
+        )
 
         while chunk := self.request.recv(16384):
             for p in parser.feed(chunk):
@@ -103,10 +120,50 @@ class OSCTCPServer(socketserver.TCPServer):
         dispatcher: Dispatcher,
         mode: str = MODE_1_1,
         family: socket.AddressFamily | None = None,
+        *,
+        recover_errors: bool = False,
+        recover: bool | None = None,
+        recovery: bool | None = None,
+        max_packet_size: int | None = None,
+        on_error: Callable[[ProtocolError], None] | None = None,
     ):
+        """Create a TCP OSC server.
+
+        Args:
+            server_address: ``(host, port)`` tuple to bind to.
+            dispatcher: Dispatcher that handles received OSC packets.
+            mode: OSC framing mode, ``"1.1"`` (SLIP, default) or ``"1.0"``
+                (length-prefixed).
+            family: Optional socket address family override.
+            recover_errors: Enable per-packet SLIP recovery. A corrupted
+                packet is reported via ``on_error`` (or a warning log) and
+                skipped; later packets on the same connection are still
+                delivered in order.
+            recover: Alias for ``recover_errors``.
+            recovery: Alias for ``recover_errors``.
+            max_packet_size: Maximum number of staged bytes for a single
+                incomplete SLIP packet. An over-limit packet is discarded
+                and reported; this also enables recovery.
+            on_error: Callback invoked once per rejected packet with the
+                :class:`~pythonosc.parsing.slip.ProtocolError`.
+        """
+        if recover is not None:
+            recover_errors = recover
+        if recovery is not None:
+            recover_errors = recovery
+        if max_packet_size is not None and max_packet_size < 0:
+            raise ValueError("max_packet_size must be non-negative")
+
         self.request_queue_size = 300
         self.dispatcher = dispatcher
         self.framing = get_framing(mode)
+        self.slip_recover_errors = recover_errors or max_packet_size is not None
+        self.slip_max_packet_size = max_packet_size
+        self.slip_on_error = (
+            on_error
+            if on_error is not None
+            else (_log_slip_error if self.slip_recover_errors else None)
+        )
 
         if family is not None:
             self.address_family = family
@@ -168,15 +225,43 @@ class AsyncOSCTCPServer:
         port: int,
         dispatcher: Dispatcher,
         mode: str = MODE_1_1,
+        *,
+        recover_errors: bool = False,
+        recover: bool | None = None,
+        recovery: bool | None = None,
+        max_packet_size: int | None = None,
+        on_error: Callable[[ProtocolError], None] | None = None,
     ):
         """
         :param server_address: tuple of (IP address to bind to, port)
         :param dispatcher: a pythonosc.dispatcher.Dispatcher
+        :param recover_errors: Enable per-packet SLIP recovery; corrupted
+            packets are reported via ``on_error`` (or a warning log) and
+            skipped while later packets continue to be delivered.
+        :param recover: Alias for ``recover_errors``.
+        :param recovery: Alias for ``recover_errors``.
+        :param max_packet_size: Maximum staged bytes for one incomplete
+            SLIP packet; an over-limit packet is discarded and reported.
+        :param on_error: Callback invoked once per rejected packet.
         """
+        if recover is not None:
+            recover_errors = recover
+        if recovery is not None:
+            recover_errors = recovery
+        if max_packet_size is not None and max_packet_size < 0:
+            raise ValueError("max_packet_size must be non-negative")
+
         self._port = port
         self._server_address = server_address
         self.dispatcher = dispatcher
         self.framing = get_framing(mode)
+        self.slip_recover_errors = recover_errors or max_packet_size is not None
+        self.slip_max_packet_size = max_packet_size
+        self.slip_on_error = (
+            on_error
+            if on_error is not None
+            else (_log_slip_error if self.slip_recover_errors else None)
+        )
 
     async def __aenter__(self):
         return self
@@ -211,7 +296,12 @@ class AsyncOSCTCPServer:
     async def _handle(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
-        parser = FramingParser(self.framing)
+        parser = FramingParser(
+            self.framing,
+            recover_errors=self.slip_recover_errors,
+            max_packet_size=self.slip_max_packet_size,
+            on_error=self.slip_on_error,
+        )
         client_address = ("", 0)
         sock = writer.transport.get_extra_info("socket")
         if sock is not None:

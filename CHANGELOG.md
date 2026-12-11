@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/) and this p
 
 ## Unreleased
 
+- Add per-packet SLIP recovery mode for TCP streams (`recover_errors` on `FramingParser`, `SLIPFraming`, the TCP servers and clients): corrupted SLIP packets are reported individually (via `parser.errors`/`framing.errors` or an `on_error` callback, with a warning log on servers) and skipped, while subsequent complete OSC messages on the same connection are delivered in order exactly once
+- Add a caller-configurable `max_packet_size` cap on the staged bytes of an incomplete SLIP packet; an over-limit packet is discarded and reported (`PacketTooLargeError`) and decoding resynchronizes at the next `END` delimiter so later complete messages still arrive
+- Add the stateful `pythonosc.parsing.framing.SLIPStreamDecoder` and the `scan_slip_stream` recovery scanner
 
 
 ## [1.10.3]
