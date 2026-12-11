@@ -18,17 +18,22 @@ class OscBundle(object):
     An element can be another OscBundle or an OscMessage.
     """
 
-    def __init__(self, dgram: bytes) -> None:
+    def __init__(self, dgram: bytes, strict: bool = False) -> None:
         """Initializes the OscBundle with the given datagram.
 
         Args:
           dgram: a UDP datagram representing an OscBundle.
+          strict: if True, messages contained in this bundle (and its nested
+            bundles) are decoded strictly, raising a ParseError on any
+            argument that cannot be fully decoded. Defaults to False, which
+            keeps the historical lenient behavior.
 
         Raises:
           ParseError: if the datagram could not be parsed into an OscBundle.
         """
         # Interesting stuff starts after the initial b"#bundle\x00".
         self._dgram = dgram
+        self._strict = strict
         index = len(_BUNDLE_PREFIX)
         try:
             self._timestamp, index = osc_types.get_date(self._dgram, index)
@@ -62,9 +67,11 @@ class OscBundle(object):
                 index += content_size
                 # Parse the content into an OSC message or bundle.
                 if OscBundle.dgram_is_bundle(content_dgram):
-                    contents.append(OscBundle(content_dgram))
+                    contents.append(OscBundle(content_dgram, strict=self._strict))
                 elif osc_message.OscMessage.dgram_is_message(content_dgram):
-                    contents.append(osc_message.OscMessage(content_dgram))
+                    contents.append(
+                        osc_message.OscMessage(content_dgram, strict=self._strict)
+                    )
                 else:
                     logging.warning(
                         f"Could not identify content type of dgram {content_dgram!r}"

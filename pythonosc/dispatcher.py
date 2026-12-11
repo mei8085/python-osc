@@ -128,7 +128,7 @@ class Dispatcher(object):
     Maps OSC addresses to handler functions and invokes the correct handler when a message comes in.
     """
 
-    def __init__(self, strict_timing: bool = True) -> None:
+    def __init__(self, strict_timing: bool = True, strict_parse: bool = False) -> None:
         """Initialize the dispatcher.
 
         Args:
@@ -138,10 +138,16 @@ class Dispatcher(object):
                 If False, messages are dispatched immediately regardless of their timetag.
                 Disabling this can prevent memory/thread accumulation issues when receiving
                 many future-dated messages.
+            strict_parse: Whether to decode incoming packets strictly.
+                If True, a packet whose messages contain unrecognized type tags or
+                payloads that do not match their type tags is rejected (and logged)
+                instead of being dispatched with partially decoded arguments.
+                If False (default), the historical lenient decoding is used.
         """
         self._map: DefaultDict[str, List[Handler]] = collections.defaultdict(list)
         self._default_handler: Optional[Handler] = None
         self._strict_timing = strict_timing
+        self._strict_parse = strict_parse
 
     def map(
         self,
@@ -319,7 +325,7 @@ class Dispatcher(object):
         results = list()
         # Get OSC messages from all bundles or standalone message.
         try:
-            packet = osc_packet.OscPacket(data)
+            packet = osc_packet.OscPacket(data, strict=self._strict_parse)
             for timed_msg in packet.messages:
                 now = time.time()
                 handlers = self.handlers_for_address(timed_msg.message.address)
@@ -332,8 +338,9 @@ class Dispatcher(object):
                     result = handler.invoke(client_address, timed_msg.message)
                     if result is not None:
                         results.append(result)
-        except osc_packet.ParseError:
-            pass
+        except osc_packet.ParseError as pe:
+            if self._strict_parse:
+                logging.warning(f"Rejected packet that failed strict parsing: {pe}")
         return results
 
     async def async_call_handlers_for_packet(
@@ -356,7 +363,7 @@ class Dispatcher(object):
         # Get OSC messages from all bundles or standalone message.
         results = []
         try:
-            packet = osc_packet.OscPacket(data)
+            packet = osc_packet.OscPacket(data, strict=self._strict_parse)
             for timed_msg in packet.messages:
                 now = time.time()
                 handlers = self.handlers_for_address(timed_msg.message.address)
@@ -371,8 +378,9 @@ class Dispatcher(object):
                     )
                     if result is not None:
                         results.append(result)
-        except osc_packet.ParseError:
-            pass
+        except osc_packet.ParseError as pe:
+            if self._strict_parse:
+                logging.warning(f"Rejected packet that failed strict parsing: {pe}")
         return results
 
     def set_default_handler(

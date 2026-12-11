@@ -73,5 +73,54 @@ class TestOscPacket(unittest.TestCase):
         self.assertTrue(packet.messages[2][0], packet.messages[3][0])
 
 
+_DGRAM_MESSAGE_WITH_UNKNOWN_PARAM_TYPE = (
+    b"/SYNC\x00\x00\x00"
+    b",fx\x00"  # x is an unknown param type.
+    b"?\x00\x00\x00"
+)
+
+_DGRAM_BUNDLE_WITH_UNKNOWN_PARAM_TYPE = (
+    b"#bundle\x00"
+    b"\x00\x00\x00\x00\x00\x00\x00\x01"
+    b"\x00\x00\x00\x10" + _DGRAM_MESSAGE_WITH_UNKNOWN_PARAM_TYPE  # 16 bytes.
+)
+
+
+class TestStrictOscPacket(unittest.TestCase):
+    def test_strict_raises_on_unknown_param_type(self):
+        self.assertRaises(
+            osc_packet.ParseError,
+            osc_packet.OscPacket,
+            _DGRAM_MESSAGE_WITH_UNKNOWN_PARAM_TYPE,
+            strict=True,
+        )
+
+    def test_strict_raises_on_unknown_param_type_in_bundle(self):
+        self.assertRaises(
+            osc_packet.ParseError,
+            osc_packet.OscPacket,
+            _DGRAM_BUNDLE_WITH_UNKNOWN_PARAM_TYPE,
+            strict=True,
+        )
+
+    def test_lenient_decoding_remains_the_default(self):
+        packet = osc_packet.OscPacket(_DGRAM_MESSAGE_WITH_UNKNOWN_PARAM_TYPE)
+        self.assertEqual(1, len(packet.messages))
+        self.assertEqual(1, len(packet.messages[0].message.params))
+        bundle_packet = osc_packet.OscPacket(_DGRAM_BUNDLE_WITH_UNKNOWN_PARAM_TYPE)
+        self.assertEqual(1, len(bundle_packet.messages))
+
+    def test_strict_keeps_messages_of_valid_packets(self):
+        for dgram in (
+            _DGRAM_TWO_MESSAGES_IN_BUNDLE,
+            _DGRAM_EMPTY_BUNDLE,
+            _DGRAM_NESTED_MESS,
+        ):
+            self.assertEqual(
+                len(osc_packet.OscPacket(dgram).messages),
+                len(osc_packet.OscPacket(dgram, strict=True).messages),
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -136,5 +136,62 @@ class TestOscMessage(unittest.TestCase):
         self.assertEqual(512, len(msg.params[0]))
 
 
+_DGRAM_PAYLOAD_SHORT_FOR_TYPE_TAG = (
+    b"/SYNC\x00\x00\x00,ii\x00\x00\x00\x00\x01"
+    # Missing payload for the second int.
+)
+
+_DGRAM_TRAILING_PAYLOAD = (
+    b"/SYNC\x00\x00\x00"
+    b",i\x00\x00"
+    b"\x00\x00\x00\x01"
+    b"\x00\x00\x00\x02"  # Not described by the type tag.
+)
+
+
+class TestStrictOscMessage(unittest.TestCase):
+    def test_strict_raises_on_unknown_param_type(self):
+        with self.assertRaises(osc_message.ParseError) as ctx:
+            osc_message.OscMessage(_DGRAM_UNKNOWN_PARAM_TYPE, strict=True)
+        # The unknown 'x' tag is the second argument of the message.
+        self.assertIn("argument 1", str(ctx.exception))
+        self.assertIn("'x'", str(ctx.exception))
+
+    def test_strict_raises_on_payload_not_matching_type_tag(self):
+        with self.assertRaises(osc_message.ParseError) as ctx:
+            osc_message.OscMessage(_DGRAM_PAYLOAD_SHORT_FOR_TYPE_TAG, strict=True)
+        self.assertIn("argument 1", str(ctx.exception))
+
+    def test_strict_raises_on_trailing_payload(self):
+        with self.assertRaises(osc_message.ParseError):
+            osc_message.OscMessage(_DGRAM_TRAILING_PAYLOAD, strict=True)
+
+    def test_strict_raises_on_unbalanced_brackets(self):
+        with self.assertRaises(osc_message.ParseError):
+            osc_message.OscMessage(b"/SYNC\x00\x00\x00[]]\x00", strict=True)
+        with self.assertRaises(osc_message.ParseError):
+            osc_message.OscMessage(b"/SYNC\x00\x00\x00[[]\x00", strict=True)
+
+    def test_strict_keeps_params_of_valid_messages(self):
+        for dgram in (
+            _DGRAM_SWITCH_GOES_OFF,
+            _DGRAM_SWITCH_GOES_ON,
+            _DGRAM_NO_PARAMS,
+            _DGRAM_ALL_STANDARD_TYPES_OF_PARAMS,
+            _DGRAM_ALL_NON_STANDARD_TYPES_OF_PARAMS,
+            _DGRAM_COMPLEX_ARRAY_PARAMS,
+            _DGRAM_LONG_LIST,
+        ):
+            lenient = osc_message.OscMessage(dgram)
+            strict = osc_message.OscMessage(dgram, strict=True)
+            self.assertEqual(lenient.address, strict.address)
+            self.assertEqual(lenient.params, strict.params)
+
+    def test_lenient_decoding_remains_the_default(self):
+        msg = osc_message.OscMessage(_DGRAM_UNKNOWN_PARAM_TYPE)
+        self.assertEqual(1, len(msg.params))
+        self.assertAlmostEqual(0.5, msg.params[0])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -17,8 +17,23 @@ class OscMessage(object):
     Type Tag String followed by zero or more OSC Arguments.
     """
 
-    def __init__(self, dgram: bytes) -> None:
+    def __init__(self, dgram: bytes, strict: bool = False) -> None:
+        """Initialize an OscMessage with the given datagram.
+
+        Args:
+          - dgram: the raw datagram holding the OSC message.
+          - strict: if True, raise a ParseError (indicating the position of
+            the offending argument in the message) when a type tag cannot be
+            interpreted or the payload does not match its type tag, instead of
+            silently skipping unrecognized arguments. Failed messages never
+            expose partially parsed parameters. Defaults to False, which keeps
+            the historical lenient behavior.
+
+        Raises:
+          - ParseError if the datagram could not be (fully) parsed.
+        """
         self._dgram = dgram
+        self._strict = strict
         self._parameters = []  # type: List[Any]
         self._parse_datagram()
 
@@ -43,51 +58,74 @@ class OscMessage(object):
 
             params = []  # type: List[Any]
             param_stack = [params]
+            # Position of the argument being decoded amongst all the
+            # value-carrying arguments of the message (brackets excluded).
+            arg_index = 0
             # Parse each parameter given its type.
             for param in type_tag:
-                val = NotImplemented  # type: Any
-                if param == "i":  # Integer.
-                    val, index = osc_types.get_int(self._dgram, index)
-                elif param == "h":  # Int64.
-                    val, index = osc_types.get_int64(self._dgram, index)
-                elif param == "f":  # Float.
-                    val, index = osc_types.get_float(self._dgram, index)
-                elif param == "d":  # Double.
-                    val, index = osc_types.get_double(self._dgram, index)
-                elif param == "s":  # String.
-                    val, index = osc_types.get_string(self._dgram, index)
-                elif param == "b":  # Blob.
-                    val, index = osc_types.get_blob(self._dgram, index)
-                elif param == "r":  # RGBA.
-                    val, index = osc_types.get_rgba(self._dgram, index)
-                elif param == "m":  # MIDI.
-                    val, index = osc_types.get_midi(self._dgram, index)
-                elif param == "t":  # osc time tag:
-                    val, index = osc_types.get_timetag(self._dgram, index)
-                elif param == "T":  # True.
-                    val = True
-                elif param == "F":  # False.
-                    val = False
-                elif param == "N":  # Nil.
-                    val = None
-                elif param == "[":  # Array start.
-                    array = []  # type: List[Any]
-                    param_stack[-1].append(array)
-                    param_stack.append(array)
-                elif param == "]":  # Array stop.
-                    if len(param_stack) < 2:
+                try:
+                    val = NotImplemented  # type: Any
+                    if param == "i":  # Integer.
+                        val, index = osc_types.get_int(self._dgram, index)
+                    elif param == "h":  # Int64.
+                        val, index = osc_types.get_int64(self._dgram, index)
+                    elif param == "f":  # Float.
+                        val, index = osc_types.get_float(self._dgram, index)
+                    elif param == "d":  # Double.
+                        val, index = osc_types.get_double(self._dgram, index)
+                    elif param == "s":  # String.
+                        val, index = osc_types.get_string(self._dgram, index)
+                    elif param == "b":  # Blob.
+                        val, index = osc_types.get_blob(self._dgram, index)
+                    elif param == "r":  # RGBA.
+                        val, index = osc_types.get_rgba(self._dgram, index)
+                    elif param == "m":  # MIDI.
+                        val, index = osc_types.get_midi(self._dgram, index)
+                    elif param == "t":  # osc time tag:
+                        val, index = osc_types.get_timetag(self._dgram, index)
+                    elif param == "T":  # True.
+                        val = True
+                    elif param == "F":  # False.
+                        val = False
+                    elif param == "N":  # Nil.
+                        val = None
+                    elif param == "[":  # Array start.
+                        array = []  # type: List[Any]
+                        param_stack[-1].append(array)
+                        param_stack.append(array)
+                    elif param == "]":  # Array stop.
+                        if len(param_stack) < 2:
+                            raise ParseError(
+                                f"Unexpected closing bracket in type tag: {type_tag}"
+                            )
+                        param_stack.pop()
+                    # TODO: Support more exotic types as described in the specification.
+                    elif self._strict:
                         raise ParseError(
-                            f"Unexpected closing bracket in type tag: {type_tag}"
+                            f"Unrecognized type tag '{param}' for argument "
+                            f"{arg_index} in message {self._address_regexp}"
                         )
-                    param_stack.pop()
-                # TODO: Support more exotic types as described in the specification.
-                else:
-                    logging.warning(f"Unhandled parameter type: {param}")
-                    continue
+                    else:
+                        logging.warning(f"Unhandled parameter type: {param}")
+                        continue
+                except osc_types.ParseError as pe:
+                    if self._strict:
+                        raise ParseError(
+                            f"Could not parse argument {arg_index} (type "
+                            f"'{param}') in message {self._address_regexp}: {pe}"
+                        ) from pe
+                    raise
                 if param not in "[]":
                     param_stack[-1].append(val)
+                    arg_index += 1
             if len(param_stack) != 1:
                 raise ParseError(f"Missing closing bracket in type tag: {type_tag}")
+            if self._strict and index != len(self._dgram):
+                raise ParseError(
+                    f"Payload of message {self._address_regexp} does not match "
+                    f"its type tag '{type_tag}': consumed {index} bytes out of "
+                    f"{len(self._dgram)}"
+                )
             self._parameters = params
         except osc_types.ParseError as pe:
             raise ParseError("Found incorrect datagram, ignoring it", pe)

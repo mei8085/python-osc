@@ -232,6 +232,45 @@ class TestDispatcher(unittest.IsolatedAsyncioTestCase):
         # we'll just verify the logic exists.
         self.assertFalse(dispatcher._strict_timing)
 
+    def test_strict_parse_rejects_unrecognized_type_tags(self):
+        dispatcher = Dispatcher(strict_parse=True)
+        received = []
+        dispatcher.map("/SYNC", lambda address, *args: received.append(args))
+        results = dispatcher.call_handlers_for_packet(
+            b"/SYNC\x00\x00\x00,fx\x00?\x00\x00\x00", ("127.0.0.1", 1234)
+        )
+        self.assertEqual([], results)
+        self.assertEqual([], received)
+
+    def test_strict_parse_dispatches_valid_messages(self):
+        dispatcher = Dispatcher(strict_parse=True)
+        received = []
+        dispatcher.map("/SYNC", lambda address, *args: received.append(args))
+        dispatcher.call_handlers_for_packet(
+            b"/SYNC\x00\x00\x00,f\x00\x00?\x00\x00\x00", ("127.0.0.1", 1234)
+        )
+        self.assertEqual(1, len(received))
+        self.assertAlmostEqual(0.5, received[0][0])
+
+    def test_lenient_parse_remains_the_default(self):
+        received = []
+        self.dispatcher.map("/SYNC", lambda address, *args: received.append(args))
+        self.dispatcher.call_handlers_for_packet(
+            b"/SYNC\x00\x00\x00,fx\x00?\x00\x00\x00", ("127.0.0.1", 1234)
+        )
+        self.assertEqual(1, len(received))
+        self.assertAlmostEqual(0.5, received[0][0])
+
+    async def test_async_strict_parse_rejects_unrecognized_type_tags(self):
+        dispatcher = Dispatcher(strict_parse=True)
+        received = []
+        dispatcher.map("/SYNC", lambda address, *args: received.append(args))
+        results = await dispatcher.async_call_handlers_for_packet(
+            b"/SYNC\x00\x00\x00,fx\x00?\x00\x00\x00", ("127.0.0.1", 1234)
+        )
+        self.assertEqual([], results)
+        self.assertEqual([], received)
+
     async def test_async_call_handlers_for_packet(self):
         dispatcher = Dispatcher()
 
